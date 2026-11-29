@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(16), dp(10), dp(16), dp(8))
         }
         top.addView(TextView(this).apply {
-            text = "Lainaamo"; textSize = 20f; setTextColor(C.INK)
+            text = "Notetaker"; textSize = 20f; setTextColor(C.INK)
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         galleryBtn = button(t("★ Galleria", "★ Gallery")) { galleryOnly = !galleryOnly; renderAll(scrollEnd = true) }

@@ -303,9 +303,14 @@ class ScanActivity : ComponentActivity() {
 
     private fun linesOf(page: Page, result: Text, img: Bitmap, ox: Int, oy: Int, f: Float): List<String> {
         val lines = mutableListOf<String>()
+        // Lone hyphens are often read as their own block at the right edge of the page.
+        val dashes = result.textBlocks.flatMap { it.lines }.flatMap { it.elements }
+            .filter { e -> e.text.isNotEmpty() && e.text.all { it in HYPHENS } }
+            .mapNotNull { it.boundingBox }
         result.textBlocks.forEach { b ->
             b.lines.forEach { l ->
                 val els = l.elements
+                if (els.all { e -> e.text.all { it in HYPHENS } }) return@forEach
                 val kept = if (!page.hasInk) els else {
                     val out = mutableListOf<Text.Element>()
                     els.forEach { e ->
@@ -323,7 +328,13 @@ class ScanActivity : ComponentActivity() {
                 // The recognizer often drops a hyphen at the end of a line: look for it in the photo.
                 val last = kept.last()
                 if (last === els.last() && text.last() !in HYPHENS && text.last().isLetter()) {
-                    last.boundingBox?.let { if (hyphenAfter(img, it)) text += "-" }
+                    last.boundingBox?.let { lb ->
+                        val h = lb.height()
+                        val near = dashes.any { d ->
+                            d.centerY() in lb.top..lb.bottom && d.left >= lb.right - h / 2 && d.left <= lb.right + h * 2
+                        }
+                        if (near || hyphenAfter(img, lb)) text += "-"
+                    }
                 }
                 lines.add(text)
             }
@@ -372,9 +383,9 @@ class ScanActivity : ComponentActivity() {
             val lo = dark[x].indexOfFirst { it }; if (lo < 0) break
             val hi = dark[x].indexOfLast { it }
             val cen = ((lo + hi) / 2f - xt) / xh
-            if (hi - lo + 1 <= xh * 0.45f && cen in 0.2f..0.85f) { n++; x-- } else break
+            if (hi - lo + 1 <= xh * 0.5f && cen in 0.15f..0.9f) { n++; x-- } else break
         }
-        return n >= xh * 0.45f
+        return n >= xh * 0.35f
     }
 
     private fun recognizeAll() {

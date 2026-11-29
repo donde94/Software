@@ -1,9 +1,9 @@
-name: Lainaamo
+name: Notetaker
 
 on:
   push:
     branches: [main]
-    paths: ["Lainaamo/**", "!Lainaamo/screenshot.png", "!Lainaamo/README.md", ".github/workflows/lainaamo.yml"]
+    paths: ["Notetaker/**", "!Notetaker/screenshot.png", "!Notetaker/README.md", ".github/workflows/notetaker.yml"]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 
 defaults:
   run:
-    working-directory: Lainaamo
+    working-directory: Notetaker
 
 jobs:
   build:
@@ -28,13 +28,13 @@ jobs:
         with:
           gradle-version: "8.9"
       - run: gradle assembleRelease --no-daemon
-      - run: cp app/build/outputs/apk/release/app-release.apk Lainaamo.apk
+      - run: cp app/build/outputs/apk/release/app-release.apk Notetaker.apk
       - id: ver
         run: echo "version=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: Lainaamo/Lainaamo.apk
+          path: Notetaker/Notetaker.apk
 
   screenshot:
     needs: build
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: apk
-          path: Lainaamo
+          path: Notetaker
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -57,12 +57,12 @@ jobs:
           arch: x86_64
           profile: pixel_5
           disable-animations: true
-          working-directory: Lainaamo
-          script: ./scripts/screenshot.sh Lainaamo.apk
+          working-directory: Notetaker
+          script: ./scripts/screenshot.sh Notetaker.apk
       - uses: actions/upload-artifact@v4
         with:
           name: screenshot
-          path: Lainaamo/screenshot.png
+          path: Notetaker/screenshot.png
 
   release:
     needs: [build, screenshot]
@@ -73,18 +73,18 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: apk
-          path: Lainaamo
+          path: Notetaker
       - uses: actions/download-artifact@v4
         if: needs.screenshot.result == 'success'
         with:
           name: screenshot
-          path: Lainaamo/new
+          path: Notetaker/new
       - name: Release notes
         env:
-          TAG: lainaamo-v${{ needs.build.outputs.version }}
+          TAG: notetaker-v${{ needs.build.outputs.version }}
         run: |
           {
-            echo "Download **Lainaamo.apk** → open → install."
+            echo "Download **Notetaker.apk** → open → install."
             if [ -f new/screenshot.png ]; then
               echo
               echo "<img src=\"https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/screenshot.png\" width=\"260\">"
@@ -93,12 +93,12 @@ jobs:
           [ -f new/screenshot.png ] && cp new/screenshot.png screenshot.png || true
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: lainaamo-v${{ needs.build.outputs.version }}
-          name: Lainaamo v${{ needs.build.outputs.version }}
-          body_path: Lainaamo/notes.md
+          tag_name: notetaker-v${{ needs.build.outputs.version }}
+          name: Notetaker v${{ needs.build.outputs.version }}
+          body_path: Notetaker/notes.md
           files: |
-            Lainaamo/Lainaamo.apk
-            Lainaamo/new/screenshot.png
+            Notetaker/Notetaker.apk
+            Notetaker/new/screenshot.png
           fail_on_unmatched_files: false
           make_latest: true
       - name: Update screenshot
@@ -107,4 +107,4 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add screenshot.png
-          git diff --cached --quiet || (git commit -m "Update Lainaamo screenshot" && git push)
+          git diff --cached --quiet || (git commit -m "Update Notetaker screenshot" && git push)
