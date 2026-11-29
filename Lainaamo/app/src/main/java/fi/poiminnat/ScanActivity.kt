@@ -301,23 +301,65 @@ class ScanActivity : ComponentActivity() {
         return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
     }
 
-    private fun linesOf(page: Page, result: Text, ox: Int, oy: Int, f: Float): List<String> {
+    private fun linesOf(page: Page, result: Text, img: Bitmap, ox: Int, oy: Int, f: Float): List<String> {
         val lines = mutableListOf<String>()
         result.textBlocks.forEach { b ->
             b.lines.forEach { l ->
-                if (!page.hasInk) lines.add(l.text)
-                else {
-                    val words = l.elements.filter { e ->
-                        e.boundingBox?.let {
-                            page.covered(Rect((it.left / f).toInt() + ox, (it.top / f).toInt() + oy,
-                                (it.right / f).toInt() + ox, (it.bottom / f).toInt() + oy))
-                        } == true
+                val els = l.elements
+                val kept = if (!page.hasInk) els else {
+                    val out = mutableListOf<Text.Element>()
+                    els.forEach { e ->
+                        val box = e.boundingBox
+                        val lone = e.text.all { it in HYPHENS }
+                        // A hyphen right after a kept word belongs to it even if the marker missed it.
+                        if (lone && out.isNotEmpty() && out.last() === els.getOrNull(els.indexOf(e) - 1)) out.add(e)
+                        else if (box != null && page.covered(Rect((box.left / f).toInt() + ox, (box.top / f).toInt() + oy,
+                                (box.right / f).toInt() + ox, (box.bottom / f).toInt() + oy))) out.add(e)
                     }
-                    if (words.isNotEmpty()) lines.add(words.joinToString(" ") { it.text })
+                    out
                 }
+                if (kept.isEmpty()) return@forEach
+                var text = kept.joinToString(" ") { it.text }
+                // The recognizer often drops a hyphen at the end of a line: look for it in the photo.
+                val last = kept.last()
+                if (last === els.last() && text.last() !in HYPHENS && text.last().isLetter()) {
+                    last.boundingBox?.let { if (hyphenAfter(img, it)) text += "-" }
+                }
+                lines.add(text)
             }
         }
         return lines
+    }
+
+    /** True when a short horizontal dash sits just right of the word box. */
+    private fun hyphenAfter(img: Bitmap, box: Rect): Boolean {
+        val h = box.height(); if (h < 6) return false
+        fun lum(c: Int) = (Color.red(c) * 3 + Color.green(c) * 6 + Color.blue(c)) / 10
+        // Ink and paper brightness from the word itself.
+        val samples = mutableListOf<Int>()
+        val sx = maxOf(1, box.width() / 40); val sy = maxOf(1, h / 20)
+        var y = box.top.coerceAtLeast(0)
+        while (y < box.bottom.coerceAtMost(img.height)) {
+            var x = box.left.coerceAtLeast(0)
+            while (x < box.right.coerceAtMost(img.width)) { samples.add(lum(img.getPixel(x, y))); x += sx }
+            y += sy
+        }
+        if (samples.size < 20) return false
+        samples.sort()
+        val ink = samples[samples.size / 10]; val paper = samples[samples.size * 9 / 10]
+        if (paper - ink < 40) return false
+        val thr = (ink + paper) / 2
+        val x0 = (box.right + 1).coerceAtMost(img.width); val x1 = (box.right + h).coerceAtMost(img.width)
+        val y0 = (box.top + h / 5).coerceAtLeast(0); val y1 = (box.bottom - h / 8).coerceAtMost(img.height)
+        if (x1 - x0 < 3 || y1 <= y0) return false
+        var l = Int.MAX_VALUE; var r = -1; var t = Int.MAX_VALUE; var bm = -1; var n = 0
+        for (yy in y0 until y1) for (xx in x0 until x1) if (lum(img.getPixel(xx, yy)) < thr) {
+            n++; if (xx < l) l = xx; if (xx > r) r = xx; if (yy < t) t = yy; if (yy > bm) bm = yy
+        }
+        if (n == 0) return false
+        val w = r - l + 1; val hh = bm - t + 1
+        // Wide and flat, sitting around the middle of the line, and nothing tall next to it.
+        return w >= h / 6 && hh <= h / 3 && w >= hh * 2 && n >= w
     }
 
     private fun recognizeAll() {
@@ -355,7 +397,7 @@ class ScanActivity : ComponentActivity() {
                 img = if (f > 1f) Bitmap.createScaledBitmap(crop, (r.width() * f).toInt(), (r.height() * f).toInt(), true) else crop
             }
             recognizer.process(InputImage.fromBitmap(img, 0))
-                .addOnSuccessListener { all.addAll(linesOf(p, it, ox, oy, f)); step(i + 1) }
+                .addOnSuccessListener { all.addAll(linesOf(p, it, img, ox, oy, f)); step(i + 1) }
                 .addOnFailureListener {
                     readBtn.isEnabled = true
                     status.text = t("Sivun ${i + 1} lukeminen epäonnistui. Yritä uudelleen.", "Could not read page ${i + 1}. Try again.")
