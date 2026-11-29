@@ -1,0 +1,510 @@
+package fi.poiminnat
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.view.ScaleGestureDetector
+import android.graphics.drawable.GradientDrawable
+import android.widget.FrameLayout
+import android.view.MotionEvent
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import androidx.exifinterface.media.ExifInterface
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.File
+
+/** One photographed page and the marker strokes drawn on it. */
+class Page(var image: Bitmap) {
+    var ink: Bitmap = Bitmap.createBitmap(image.width, image.height, Bitmap.Config.ARGB_8888)
+    var hasInk = false
+
+    private val undoStack = ArrayDeque<Any>()
+    private val redoStack = ArrayDeque<Any>()
+    private object Rot
+    val canUndo get() = undoStack.isNotEmpty()
+    val canRedo get() = redoStack.isNotEmpty()
+
+    private fun snap(): Bitmap = ink.extractAlpha()
+    private fun restore(a: Bitmap) {
+        ink.eraseColor(Color.TRANSPARENT)
+        Canvas(ink).drawBitmap(a, 0f, 0f, Paint().apply { color = Color.parseColor("#FFE600") })
+        hasInk = inkBounds() != null
+    }
+    private fun push(stack: ArrayDeque<Any>, v: Any) { stack.addLast(v); if (stack.size > 15) stack.removeFirst() }
+
+    /** Call before every change to the marker strokes. */
+    fun record() { push(undoStack, snap()); redoStack.clear() }
+
+    fun undo() {
+        val x = undoStack.removeLastOrNull() ?: return
+        if (x === Rot) { turn(270f); push(redoStack, Rot) } else { push(redoStack, snap()); restore(x as Bitmap) }
+    }
+
+    fun redo() {
+        val x = redoStack.removeLastOrNull() ?: return
+        if (x === Rot) { turn(90f); push(undoStack, Rot) } else { push(undoStack, snap()); restore(x as Bitmap) }
+    }
+
+    fun rotate90() { push(undoStack, Rot); redoStack.clear(); turn(90f) }
+
+    private fun turn(deg: Float) {
+        val m = Matrix().apply { postRotate(deg) }
+        image = Bitmap.createBitmap(image, 0, 0, image.width, image.height, m, true)
+        ink = Bitmap.createBitmap(ink, 0, 0, ink.width, ink.height, m, true).copy(Bitmap.Config.ARGB_8888, true)
+    }
+
+    /** Bounding box of all marker strokes, or null when nothing is drawn. */
+    fun inkBounds(): Rect? {
+        val w = ink.width; val h = ink.height
+        val px = IntArray(w * h); ink.getPixels(px, 0, w, 0, 0, w, h)
+        var l = w; var t = h; var r = -1; var b = -1
+        for (y in 0 until h) { val row = y * w
+            for (x in 0 until w) if (px[row + x] ushr 24 != 0) {
+                if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y
+            }
+        }
+        return if (r < 0) null else Rect(l, t, r + 1, b + 1)
+    }
+
+    fun fillRect(r: RectF) {
+        val p = Paint().apply { color = Color.parseColor("#FFE600"); style = Paint.Style.FILL }
+        record(); Canvas(ink).drawRect(r, p); hasInk = true
+    }
+
+    fun clearInk() { record(); ink.eraseColor(Color.TRANSPARENT); hasInk = false }
+
+    /** True when the marker covers at least 40 % of sample points inside the box. */
+    fun covered(r: Rect): Boolean {
+        var hit = 0; var total = 0
+        for (i in 1..5) for (j in 1..3) {
+            val x = (r.left + r.width() * i / 6).coerceIn(0, ink.width - 1)
+            val y = (r.top + r.height() * j / 4).coerceIn(0, ink.height - 1)
+            total++
+            if (Color.alpha(ink.getPixel(x, y)) > 0) hit++
+        }
+        return hit * 10 >= total * 4
+    }
+}
+
+class ScanActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_TEXT = "text"; const val EXTRA_MODE = "mode"
+        val HYPHENS = setOf('-', '\u2010', '\u2011', '\u00AC', '\u00AD', '\u2013')
+    }
+
+    private val pages = mutableListOf<Page>()
+    private var cur = 0
+
+    private lateinit var marker: MarkerView
+    private lateinit var status: TextView
+    private lateinit var readBtn: TextView
+    private lateinit var pageLabel: TextView
+    private lateinit var pageTools: LinearLayout
+    private lateinit var penBtn: TextView
+    private var photoUri: Uri? = null
+
+    private val takePicture = registerForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) photoUri?.let { addPages(listOf(it)) }
+    }
+    private val pickImages = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) addPages(uris)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(C.BG)
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+        }
+        root.addView(TextView(this).apply {
+            text = "Lisää yksi tai useampi sivu. Zoomaa nipistämällä ja siirrä kuvaa sormella. Paina ✏️-nappia ja vedä keltaisella tussilla haluamasi kohdan yli, tai valitse ▭ Alue ja säädä laatikko kulmista. Jos sivulla ei ole tussia, koko sivu luetaan. Sivujen tekstit yhdistetään yhdeksi muistiinpanoksi."
+            textSize = 13f; setTextColor(C.MUTED)
+        })
+
+        val addRow = LinearLayout(this)
+        addRow.addView(button("+ Kamera") { openCamera() }, weight())
+        addRow.addView(gap())
+        addRow.addView(button("+ Galleria") { pickImages.launch("image/*") }, weight())
+        root.addView(addRow, top(10))
+
+        marker = MarkerView(this) { updateUi() }
+        val stage = FrameLayout(this)
+        stage.addView(marker, FrameLayout.LayoutParams(-1, -1))
+        penBtn = TextView(this).apply {
+            text = "✏️"; textSize = 22f; gravity = Gravity.CENTER
+            elevation = dp(4).toFloat()
+            setOnClickListener { marker.pen = !marker.pen; updateUi() }
+        }
+        stage.addView(penBtn, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply {
+            rightMargin = dp(12); bottomMargin = dp(12)
+        })
+        root.addView(stage, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(10) })
+
+        pageTools = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val nav = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        nav.addView(button("◀") { if (cur > 0) { cur--; show() } })
+        pageLabel = TextView(this).apply { textSize = 14f; setTextColor(C.INK); gravity = Gravity.CENTER }
+        nav.addView(pageLabel, weight())
+        nav.addView(button("▶") { if (cur < pages.size - 1) { cur++; show() } })
+        nav.addView(gap())
+        nav.addView(button("▭ Alue") { marker.startRect() })
+        pageTools.addView(nav, top(8))
+        val tools = LinearLayout(this)
+        tools.addView(button("↶") { pages.getOrNull(cur)?.let { it.undo(); show() } })
+        tools.addView(gap())
+        tools.addView(button("↷") { pages.getOrNull(cur)?.let { it.redo(); show() } })
+        tools.addView(gap())
+        tools.addView(button("↻ 90°") { pages.getOrNull(cur)?.let { it.rotate90(); show() } }, weight())
+        tools.addView(gap())
+        tools.addView(button("Pyyhi") { pages.getOrNull(cur)?.let { it.clearInk(); show() } }, weight())
+        tools.addView(gap())
+        tools.addView(button("✕ Sivu") {
+            if (pages.isNotEmpty()) { pages.removeAt(cur); cur = cur.coerceAtMost(pages.size - 1).coerceAtLeast(0); show() }
+        }, weight())
+        pageTools.addView(tools, top(8))
+        root.addView(pageTools)
+
+        status = TextView(this).apply { textSize = 13f; setTextColor(C.MUTED); setPadding(0, dp(6), 0, dp(6)) }
+        root.addView(status)
+        readBtn = button("Lue", dark = true) { recognizeAll() }
+        root.addView(readBtn, LinearLayout.LayoutParams(-1, -2))
+        setContentView(root)
+        show()
+        if (savedInstanceState == null) {
+            if (intent.getStringExtra(EXTRA_MODE) == "gallery") pickImages.launch("image/*") else openCamera()
+        }
+    }
+
+    private fun weight() = LinearLayout.LayoutParams(0, -2, 1f)
+    private fun gap() = View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(8), 1) }
+    private fun top(m: Int) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(m) }
+
+    private fun show() {
+        marker.page = pages.getOrNull(cur)
+        updateUi()
+    }
+
+    private fun updateUi() {
+        val has = pages.isNotEmpty()
+        pageTools.visibility = if (has) View.VISIBLE else View.GONE
+        penBtn.visibility = if (has) View.VISIBLE else View.GONE
+        penBtn.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (marker.pen) C.MARKER else C.PAPER)
+            setStroke(dp(if (marker.pen) 0 else 1), C.LINE)
+        }
+        readBtn.visibility = if (has) View.VISIBLE else View.GONE
+        pageLabel.text = if (has) "Sivu ${cur + 1} / ${pages.size}" else ""
+        readBtn.text = when {
+            pages.size > 1 -> "Lue ${pages.size} sivua yhdeksi muistiinpanoksi"
+            pages.firstOrNull()?.hasInk == true -> "Lue korostettu teksti"
+            else -> "Lue koko kuva"
+        }
+    }
+
+    private fun openCamera() {
+        val dir = File(cacheDir, "photos").apply { mkdirs() }
+        val f = File(dir, "page_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(this, "fi.poiminnat.files", f)
+        photoUri = uri
+        try { takePicture.launch(uri) } catch (e: Exception) { status.text = "Kameraa ei voitu avata. Valitse kuva galleriasta." }
+    }
+
+    private fun addPages(uris: List<Uri>) {
+        var failed = 0
+        uris.forEach { uri ->
+            try { pages.add(Page(decode(uri))) } catch (e: Exception) { failed++ }
+        }
+        if (pages.isNotEmpty()) cur = pages.size - 1
+        status.text = if (failed > 0) "$failed kuvaa ei voitu avata." else ""
+        show()
+    }
+
+    private fun decode(uri: Uri): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2400) sample *= 2
+        val bmp = contentResolver.openInputStream(uri)!!.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        }!!
+        val rot = contentResolver.openInputStream(uri)!!.use {
+            when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+        }
+        if (rot == 0f) return bmp
+        val m = Matrix().apply { postRotate(rot) }
+        return Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+    }
+
+    private fun linesOf(page: Page, result: Text, ox: Int, oy: Int, f: Float): List<String> {
+        val lines = mutableListOf<String>()
+        result.textBlocks.forEach { b ->
+            b.lines.forEach { l ->
+                if (!page.hasInk) lines.add(l.text)
+                else {
+                    val words = l.elements.filter { e ->
+                        e.boundingBox?.let {
+                            page.covered(Rect((it.left / f).toInt() + ox, (it.top / f).toInt() + oy,
+                                (it.right / f).toInt() + ox, (it.bottom / f).toInt() + oy))
+                        } == true
+                    }
+                    if (words.isNotEmpty()) lines.add(words.joinToString(" ") { it.text })
+                }
+            }
+        }
+        return lines
+    }
+
+    private fun recognizeAll() {
+        if (pages.isEmpty()) return
+        readBtn.isEnabled = false
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val all = mutableListOf<String>()
+        val snapshot = pages.toList()
+        fun step(i: Int) {
+            if (i >= snapshot.size) {
+                readBtn.isEnabled = true
+                val text = joinLines(all)
+                if (text.isBlank()) {
+                    status.text = "Tekstiä ei löytynyt. Vedä tussi tarkemmin sanojen päälle tai käännä kuva oikein päin."
+                } else {
+                    setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_TEXT, text))
+                    finish()
+                }
+                return
+            }
+            status.text = "Luetaan sivua ${i + 1} / ${snapshot.size}…"
+            val p = snapshot[i]
+            // Crop to the marked area and enlarge it: small text is read far more accurately.
+            var img = p.image; var ox = 0; var oy = 0; var f = 1f
+            val ib = if (p.hasInk) p.inkBounds() else null
+            if (ib != null) {
+                val m = maxOf(ib.width(), ib.height()) / 20 + 10
+                val r = Rect((ib.left - m).coerceAtLeast(0), (ib.top - m).coerceAtLeast(0),
+                    (ib.right + m).coerceAtMost(img.width), (ib.bottom + m).coerceAtMost(img.height))
+                ox = r.left; oy = r.top
+                f = (2000f / maxOf(r.width(), r.height())).coerceIn(1f, 3f)
+                val crop = Bitmap.createBitmap(img, r.left, r.top, r.width(), r.height())
+                img = if (f > 1f) Bitmap.createScaledBitmap(crop, (r.width() * f).toInt(), (r.height() * f).toInt(), true) else crop
+            }
+            recognizer.process(InputImage.fromBitmap(img, 0))
+                .addOnSuccessListener { all.addAll(linesOf(p, it, ox, oy, f)); step(i + 1) }
+                .addOnFailureListener {
+                    readBtn.isEnabled = true
+                    status.text = "Sivun ${i + 1} lukeminen epäonnistui. Yritä uudelleen."
+                }
+        }
+        step(0)
+    }
+
+    private fun joinLines(lines: List<String>): String {
+        val sb = StringBuilder()
+        lines.map { it.trim() }.filter { it.isNotEmpty() }.forEach { l ->
+            if (sb.isEmpty()) sb.append(l)
+            else if (sb.isNotEmpty() && sb.last() in HYPHENS && sb.length > 1 && sb[sb.length - 2].isLetter() && l.first().isLetter()) {
+                sb.setLength(sb.length - 1); sb.append(l)
+            }
+            else sb.append(' ').append(l)
+        }
+        return sb.toString()
+    }
+}
+
+class MarkerView(ctx: Context, private val onInk: () -> Unit) : View(ctx) {
+    var page: Page? = null
+        set(v) { field = v; zoom = 1f; panX = 0f; panY = 0f; rect = null; invalidate() }
+
+    /** When true one finger draws with the marker; otherwise one finger moves the image. */
+    var pen = false
+
+    private var zoom = 1f
+    private var panX = 0f
+    private var panY = 0f
+    private val dst = RectF()
+    private var scale = 1f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var multi = false
+    private var strokeMoves = 0
+
+    private var rect: RectF? = null
+    private var drag = 0 // 0 none, 1-4 corners, 5 move
+    private val okBtn = RectF()
+    private val noBtn = RectF()
+    private val d = resources.displayMetrics.density
+
+    private val inkPaint = Paint().apply {
+        color = Color.parseColor("#FFE600")
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; isAntiAlias = true
+    }
+    private val overlay = Paint().apply { alpha = 120; isFilterBitmap = true }
+    private val imgPaint = Paint().apply { isFilterBitmap = true }
+    private val boxFill = Paint().apply { color = Color.argb(60, 255, 230, 0) }
+    private val boxEdge = Paint().apply { color = Color.parseColor("#1F2328"); style = Paint.Style.STROKE; strokeWidth = 2 * d; isAntiAlias = true }
+    private val handle = Paint().apply { color = Color.WHITE; isAntiAlias = true }
+    private val okPaint = Paint().apply { color = Color.parseColor("#2E7D32"); isAntiAlias = true }
+    private val noPaint = Paint().apply { color = Color.parseColor("#C62828"); isAntiAlias = true }
+    private val iconPaint = Paint().apply { color = Color.WHITE; textSize = 20 * d; textAlign = Paint.Align.CENTER; isAntiAlias = true; isFakeBoldText = true }
+
+    private var focusX = 0f
+    private var focusY = 0f
+    private val scaler = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(g: ScaleGestureDetector): Boolean { focusX = g.focusX; focusY = g.focusY; return true }
+        override fun onScale(g: ScaleGestureDetector): Boolean {
+            val p = page ?: return false
+            layoutImage(p.image)
+            // Keep the image point under the fingers in place while zooming and moving.
+            val ix = (focusX - dst.left) / scale; val iy = (focusY - dst.top) / scale
+            zoom = (zoom * g.scaleFactor).coerceIn(1f, 8f)
+            layoutImage(p.image)
+            panX += g.focusX - (dst.left + ix * scale)
+            panY += g.focusY - (dst.top + iy * scale)
+            focusX = g.focusX; focusY = g.focusY
+            invalidate()
+            return true
+        }
+    })
+
+    fun startRect() {
+        val p = page ?: return
+        layoutImage(p.image)
+        val cx = (width / 2f - dst.left) / scale; val cy = (height / 2f - dst.top) / scale
+        val hw = width / 3f / scale; val hh = height / 8f / scale
+        rect = RectF(cx - hw, cy - hh, cx + hw, cy + hh).apply {
+            intersect(0f, 0f, p.image.width.toFloat(), p.image.height.toFloat())
+        }
+        invalidate()
+    }
+
+    private fun layoutImage(b: Bitmap) {
+        scale = minOf(width / b.width.toFloat(), height / b.height.toFloat()) * zoom
+        val w = b.width * scale; val h = b.height * scale
+        val maxX = maxOf(0f, (w - width) / 2); val maxY = maxOf(0f, (h - height) / 2)
+        panX = panX.coerceIn(-maxX, maxX); panY = panY.coerceIn(-maxY, maxY)
+        val left = (width - w) / 2 + panX; val top = (height - h) / 2 + panY
+        dst.set(left, top, left + w, top + h)
+    }
+
+    private fun sx(x: Float) = dst.left + x * scale
+    private fun sy(y: Float) = dst.top + y * scale
+
+    override fun onDraw(c: Canvas) {
+        val p = page ?: return
+        layoutImage(p.image)
+        c.drawBitmap(p.image, null, dst, imgPaint)
+        c.drawBitmap(p.ink, null, dst, overlay)
+
+        val r = rect ?: return
+        val sr = RectF(sx(r.left), sy(r.top), sx(r.right), sy(r.bottom))
+        c.drawRect(sr, boxFill)
+        c.drawRect(sr, boxEdge)
+        val hr = 9 * d
+        listOf(sr.left to sr.top, sr.right to sr.top, sr.left to sr.bottom, sr.right to sr.bottom).forEach { (x, y) ->
+            c.drawCircle(x, y, hr, handle); c.drawCircle(x, y, hr, boxEdge)
+        }
+        val bs = 40 * d
+        val by = if (sr.top - bs - 8 * d > 0) sr.top - bs - 8 * d else sr.top + 8 * d
+        okBtn.set(sr.right - bs, by, sr.right, by + bs)
+        noBtn.set(sr.right - 2 * bs - 8 * d, by, sr.right - bs - 8 * d, by + bs)
+        c.drawOval(okBtn, okPaint); c.drawOval(noBtn, noPaint)
+        val ty = (iconPaint.descent() + iconPaint.ascent()) / 2
+        c.drawText("✓", okBtn.centerX(), okBtn.centerY() - ty, iconPaint)
+        c.drawText("✕", noBtn.centerX(), noBtn.centerY() - ty, iconPaint)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val p = page ?: return false
+        parent.requestDisallowInterceptTouchEvent(true)
+        scaler.onTouchEvent(e)
+
+        // Two fingers: pinch to zoom and move. A stroke that was just started is taken back.
+        if (e.pointerCount >= 2) {
+            if (!multi && pen && strokeMoves in 0..6 && p.canUndo) { p.undo(); onInk() }
+            multi = true; strokeMoves = -1
+            return true
+        }
+        if (multi) {
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) multi = false
+            return true
+        }
+        layoutImage(p.image)
+        val ix = (e.x - dst.left) / scale
+        val iy = (e.y - dst.top) / scale
+
+        val r = rect
+        if (r != null) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (okBtn.contains(e.x, e.y)) { p.fillRect(r); rect = null; onInk(); invalidate(); return true }
+                    if (noBtn.contains(e.x, e.y)) { rect = null; invalidate(); return true }
+                    val tol = 28 * d
+                    fun near(x: Float, y: Float) = Math.hypot((e.x - sx(x)).toDouble(), (e.y - sy(y)).toDouble()) < tol
+                    drag = when {
+                        near(r.left, r.top) -> 1; near(r.right, r.top) -> 2
+                        near(r.left, r.bottom) -> 3; near(r.right, r.bottom) -> 4
+                        r.contains(ix, iy) -> 5; else -> 6
+                    }
+                    lastX = if (drag == 6) e.x else ix; lastY = if (drag == 6) e.y else iy
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    when (drag) {
+                        1 -> { r.left = minOf(ix, r.right - 10); r.top = minOf(iy, r.bottom - 10) }
+                        2 -> { r.right = maxOf(ix, r.left + 10); r.top = minOf(iy, r.bottom - 10) }
+                        3 -> { r.left = minOf(ix, r.right - 10); r.bottom = maxOf(iy, r.top + 10) }
+                        4 -> { r.right = maxOf(ix, r.left + 10); r.bottom = maxOf(iy, r.top + 10) }
+                        5 -> r.offset(ix - lastX, iy - lastY)
+                        6 -> { panX += e.x - lastX; panY += e.y - lastY }
+                    }
+                    if (drag == 6) { lastX = e.x; lastY = e.y } else { lastX = ix; lastY = iy }
+                    invalidate()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> drag = 0
+            }
+            return true
+        }
+
+        if (!pen) {
+            // One finger moves the image.
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y }
+                MotionEvent.ACTION_MOVE -> { panX += e.x - lastX; panY += e.y - lastY; lastX = e.x; lastY = e.y; invalidate() }
+            }
+            return true
+        }
+
+        // Pen: one finger draws with the marker.
+        val ic = Canvas(p.ink)
+        inkPaint.strokeWidth = maxOf(p.ink.width, p.ink.height) / 40f / zoom.coerceAtMost(3f)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { p.record(); strokeMoves = 0; lastX = ix; lastY = iy; ic.drawPoint(ix, iy, inkPaint) }
+            MotionEvent.ACTION_MOVE -> { strokeMoves++; ic.drawLine(lastX, lastY, ix, iy, inkPaint); lastX = ix; lastY = iy }
+        }
+        if (!p.hasInk && e.actionMasked != MotionEvent.ACTION_UP) { p.hasInk = true; onInk() }
+        invalidate()
+        return true
+    }
+}
