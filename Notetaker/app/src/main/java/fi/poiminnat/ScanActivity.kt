@@ -325,6 +325,8 @@ class ScanActivity : ComponentActivity() {
                 }
                 if (kept.isEmpty()) return@forEach
                 var text = kept.joinToString(" ") { it.text }
+                // The line text keeps a line-end hyphen even when no word element contains it.
+                if (kept.last() === els.last() && text.last() !in HYPHENS && l.text.trimEnd().lastOrNull() in HYPHENS) text += "-"
                 // The recognizer often drops a hyphen at the end of a line: look for it in the photo.
                 val last = kept.last()
                 if (last === els.last() && text.last() !in HYPHENS && text.last().isLetter()) {

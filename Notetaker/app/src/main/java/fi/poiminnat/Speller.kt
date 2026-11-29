@@ -20,8 +20,16 @@ class Speller(private val ctx: Context) {
 
     private val hyphens = setOf('-', '‐', '‑', '¬', '­', '–')
 
+    /** A zero between letters is almost always a misread "o" (e.g. "ro0-malaisten"). */
+    private fun zeroToO(t: String): String {
+        if (t.none { it == '0' } || t.count { it.isLetter() } < 2) return t
+        val c = t.toCharArray()
+        for (i in c.indices) if (c[i] == '0' && ((i > 0 && c[i - 1].isLetter()) || (i + 1 < c.size && c[i + 1].isLetter()))) c[i] = 'o'
+        return String(c)
+    }
+
     fun fix(lines: List<String>, done: (String) -> Unit) {
-        val rows = lines.map { tokens(it) }.filter { it.isNotEmpty() }
+        val rows = lines.map { l -> tokens(l).map { zeroToO(it) } }.filter { it.isNotEmpty() }
         if (rows.isEmpty()) { done(""); return }
         val text = lines.joinToString(" ")
         val queries = mutableSetOf<String>()
