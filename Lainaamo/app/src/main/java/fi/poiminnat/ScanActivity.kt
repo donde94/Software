@@ -130,20 +130,21 @@ class ScanActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        L.load(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(C.BG)
             setPadding(dp(16), dp(12), dp(16), dp(16))
         }
         root.addView(TextView(this).apply {
-            text = "Lisää yksi tai useampi sivu. Zoomaa nipistämällä ja siirrä kuvaa sormella. Paina ✏️-nappia ja vedä keltaisella tussilla haluamasi kohdan yli, tai valitse ▭ Alue ja säädä laatikko kulmista. Jos sivulla ei ole tussia, koko sivu luetaan. Sivujen tekstit yhdistetään yhdeksi muistiinpanoksi."
+            text = t("Lisää yksi tai useampi sivu. Zoomaa nipistämällä ja siirrä kuvaa sormella. Paina ✏️-nappia ja vedä keltaisella tussilla haluamasi kohdan yli, tai valitse ▭ Alue ja säädä laatikko kulmista. Jos sivulla ei ole tussia, koko sivu luetaan. Sivujen tekstit yhdistetään yhdeksi muistiinpanoksi.", "Add one or more pages. Pinch to zoom, drag to move. Tap ✏️ and highlight what you want in yellow, or use ▭ Area and drag its corners. Pages without highlight are read whole. All pages become one note.")
             textSize = 13f; setTextColor(C.MUTED)
         })
 
         val addRow = LinearLayout(this)
-        addRow.addView(button("+ Kamera") { openCamera() }, weight())
+        addRow.addView(button(t("+ Kamera", "+ Camera")) { openCamera() }, weight())
         addRow.addView(gap())
-        addRow.addView(button("+ Galleria") { pickImages.launch("image/*") }, weight())
+        addRow.addView(button(t("+ Galleria", "+ Gallery")) { pickImages.launch("image/*") }, weight())
         root.addView(addRow, top(10))
 
         marker = MarkerView(this) { updateUi() }
@@ -166,7 +167,7 @@ class ScanActivity : ComponentActivity() {
         nav.addView(pageLabel, weight())
         nav.addView(button("▶") { if (cur < pages.size - 1) { cur++; show() } })
         nav.addView(gap())
-        nav.addView(button("▭ Alue") { marker.startRect() })
+        nav.addView(button(t("▭ Alue", "▭ Area")) { marker.startRect() })
         pageTools.addView(nav, top(8))
         val tools = LinearLayout(this)
         tools.addView(button("↶") { pages.getOrNull(cur)?.let { it.undo(); show() } })
@@ -175,9 +176,9 @@ class ScanActivity : ComponentActivity() {
         tools.addView(gap())
         tools.addView(button("↻ 90°") { pages.getOrNull(cur)?.let { it.rotate90(); show() } }, weight())
         tools.addView(gap())
-        tools.addView(button("Pyyhi") { pages.getOrNull(cur)?.let { it.clearInk(); show() } }, weight())
+        tools.addView(button(t("Pyyhi", "Clear")) { pages.getOrNull(cur)?.let { it.clearInk(); show() } }, weight())
         tools.addView(gap())
-        tools.addView(button("✕ Sivu") {
+        tools.addView(button(t("✕ Sivu", "✕ Page")) {
             if (pages.isNotEmpty()) { pages.removeAt(cur); cur = cur.coerceAtMost(pages.size - 1).coerceAtLeast(0); show() }
         }, weight())
         pageTools.addView(tools, top(8))
@@ -185,7 +186,7 @@ class ScanActivity : ComponentActivity() {
 
         status = TextView(this).apply { textSize = 13f; setTextColor(C.MUTED); setPadding(0, dp(6), 0, dp(6)) }
         root.addView(status)
-        readBtn = button("Lue", dark = true) { recognizeAll() }
+        readBtn = button(t("Lue", "Read"), dark = true) { recognizeAll() }
         root.addView(readBtn, LinearLayout.LayoutParams(-1, -2))
         setContentView(root)
         show()
@@ -213,11 +214,11 @@ class ScanActivity : ComponentActivity() {
             setStroke(dp(if (marker.pen) 0 else 1), C.LINE)
         }
         readBtn.visibility = if (has) View.VISIBLE else View.GONE
-        pageLabel.text = if (has) "Sivu ${cur + 1} / ${pages.size}" else ""
+        pageLabel.text = if (has) t("Sivu ${cur + 1} / ${pages.size}", "Page ${cur + 1} / ${pages.size}") else ""
         readBtn.text = when {
-            pages.size > 1 -> "Lue ${pages.size} sivua yhdeksi muistiinpanoksi"
-            pages.firstOrNull()?.hasInk == true -> "Lue korostettu teksti"
-            else -> "Lue koko kuva"
+            pages.size > 1 -> t("Lue ${pages.size} sivua yhdeksi muistiinpanoksi", "Read ${pages.size} pages into one note")
+            pages.firstOrNull()?.hasInk == true -> t("Lue korostettu teksti", "Read highlighted text")
+            else -> t("Lue koko kuva", "Read whole page")
         }
     }
 
@@ -226,7 +227,7 @@ class ScanActivity : ComponentActivity() {
         val f = File(dir, "page_${System.currentTimeMillis()}.jpg")
         val uri = FileProvider.getUriForFile(this, "fi.poiminnat.files", f)
         photoUri = uri
-        try { takePicture.launch(uri) } catch (e: Exception) { status.text = "Kameraa ei voitu avata. Valitse kuva galleriasta." }
+        try { takePicture.launch(uri) } catch (e: Exception) { status.text = t("Kameraa ei voitu avata. Valitse kuva galleriasta.", "Could not open the camera. Pick a photo from the gallery.") }
     }
 
     private fun addPages(uris: List<Uri>) {
@@ -235,7 +236,7 @@ class ScanActivity : ComponentActivity() {
             try { pages.add(Page(decode(uri))) } catch (e: Exception) { failed++ }
         }
         if (pages.isNotEmpty()) cur = pages.size - 1
-        status.text = if (failed > 0) "$failed kuvaa ei voitu avata." else ""
+        status.text = if (failed > 0) t("$failed kuvaa ei voitu avata.", "Could not open $failed image(s).") else ""
         show()
     }
 
@@ -290,14 +291,14 @@ class ScanActivity : ComponentActivity() {
                 readBtn.isEnabled = true
                 val text = joinLines(all)
                 if (text.isBlank()) {
-                    status.text = "Tekstiä ei löytynyt. Vedä tussi tarkemmin sanojen päälle tai käännä kuva oikein päin."
+                    status.text = t("Tekstiä ei löytynyt. Vedä tussi tarkemmin sanojen päälle tai käännä kuva oikein päin.", "No text found. Highlight the words more precisely or rotate the photo upright.")
                 } else {
                     setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_TEXT, text))
                     finish()
                 }
                 return
             }
-            status.text = "Luetaan sivua ${i + 1} / ${snapshot.size}…"
+            status.text = t("Luetaan sivua ${i + 1} / ${snapshot.size}…", "Reading page ${i + 1} / ${snapshot.size}…")
             val p = snapshot[i]
             // Crop to the marked area and enlarge it: small text is read far more accurately.
             var img = p.image; var ox = 0; var oy = 0; var f = 1f
@@ -315,7 +316,7 @@ class ScanActivity : ComponentActivity() {
                 .addOnSuccessListener { all.addAll(linesOf(p, it, ox, oy, f)); step(i + 1) }
                 .addOnFailureListener {
                     readBtn.isEnabled = true
-                    status.text = "Sivun ${i + 1} lukeminen epäonnistui. Yritä uudelleen."
+                    status.text = t("Sivun ${i + 1} lukeminen epäonnistui. Yritä uudelleen.", "Could not read page ${i + 1}. Try again.")
                 }
         }
         step(0)

@@ -18,7 +18,7 @@ tap_text() {
 add_note() {
   adb shell "input text '$1'"
   sleep 1
-  tap_text "Lisää"
+  tap_text "Add"
   sleep 1
 }
 

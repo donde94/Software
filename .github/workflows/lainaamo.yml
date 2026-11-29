@@ -1,13 +1,17 @@
-name: Release
+name: Lainaamo
 
 on:
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "README.md"]
+    paths: ["Lainaamo/**", "!Lainaamo/screenshot.png", "!Lainaamo/README.md", ".github/workflows/lainaamo.yml"]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+defaults:
+  run:
+    working-directory: Lainaamo
 
 jobs:
   build:
@@ -30,7 +34,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: apk
-          path: Lainaamo.apk
+          path: Lainaamo/Lainaamo.apk
 
   screenshot:
     needs: build
@@ -40,6 +44,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: apk
+          path: Lainaamo
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -52,11 +57,12 @@ jobs:
           arch: x86_64
           profile: pixel_5
           disable-animations: true
+          working-directory: Lainaamo
           script: ./scripts/screenshot.sh Lainaamo.apk
       - uses: actions/upload-artifact@v4
         with:
           name: screenshot
-          path: screenshot.png
+          path: Lainaamo/screenshot.png
 
   release:
     needs: [build, screenshot]
@@ -67,38 +73,38 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: apk
+          path: Lainaamo
       - uses: actions/download-artifact@v4
         if: needs.screenshot.result == 'success'
         with:
           name: screenshot
-      - name: Write release notes
+          path: Lainaamo/new
+      - name: Release notes
         env:
-          TAG: v${{ needs.build.outputs.version }}
+          TAG: lainaamo-v${{ needs.build.outputs.version }}
         run: |
           {
-            echo "Save quotes from books. Snap a page, highlight a line, done."
-            echo
-            if [ -f screenshot.png ]; then
-              echo "<img src=\"https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/screenshot.png\" width=\"260\">"
+            echo "Download **Lainaamo.apk** → open → install."
+            if [ -f new/screenshot.png ]; then
               echo
+              echo "<img src=\"https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/screenshot.png\" width=\"260\">"
             fi
-            echo "**Install:** download \`Lainaamo.apk\` below → open it → allow install. Play Protect warning? *More details → Install anyway.*"
           } > notes.md
+          [ -f new/screenshot.png ] && cp new/screenshot.png screenshot.png || true
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ needs.build.outputs.version }}
+          tag_name: lainaamo-v${{ needs.build.outputs.version }}
           name: Lainaamo v${{ needs.build.outputs.version }}
-          body_path: notes.md
+          body_path: Lainaamo/notes.md
           files: |
-            Lainaamo.apk
-            screenshot.png
+            Lainaamo/Lainaamo.apk
+            Lainaamo/new/screenshot.png
           fail_on_unmatched_files: false
           make_latest: true
-      - name: Update README screenshot
+      - name: Update screenshot
         if: needs.screenshot.result == 'success'
         run: |
-          mkdir -p docs && cp screenshot.png docs/screenshot.png
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/screenshot.png
-          git diff --cached --quiet || (git commit -m "Update app screenshot [skip ci]" && git push)
+          git add screenshot.png
+          git diff --cached --quiet || (git commit -m "Update Lainaamo screenshot" && git push)

@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var galleryBtn: TextView
     private lateinit var filterBar: TextView
 
-    private val fmt = SimpleDateFormat("d.M.yy HH:mm", Locale("fi"))
+    private val fmt = SimpleDateFormat("d.M.yy HH:mm", Locale.getDefault())
 
     private val scan = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val t = r.data?.getStringExtra(ScanActivity.EXTRA_TEXT)
@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        L.load(this)
         store = Store(this)
         notes = store.notes()
 
@@ -70,11 +71,17 @@ class MainActivity : ComponentActivity() {
             text = "Lainaamo"; textSize = 20f; setTextColor(C.INK)
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        galleryBtn = button("★ Galleria") { galleryOnly = !galleryOnly; renderAll(scrollEnd = true) }
+        galleryBtn = button(t("★ Galleria", "★ Gallery")) { galleryOnly = !galleryOnly; renderAll(scrollEnd = true) }
         top.addView(galleryBtn)
         top.addView(View(this), LinearLayout.LayoutParams(dp(6), 1))
         top.addView(button("#") { showTags() })
         root.addView(top)
+        root.addView(TextView(this).apply {
+            text = if (L.fi) "🌐 Kieli · Language" else "🌐 Language"
+            textSize = 13f; setTextColor(C.ACCENT); gravity = Gravity.END
+            setPadding(dp(16), 0, dp(16), dp(6))
+            setOnClickListener { chooseLanguage() }
+        }, LinearLayout.LayoutParams(-1, -2))
 
         filterBar = TextView(this).apply {
             textSize = 13f; setTextColor(C.MARKER_INK)
@@ -102,7 +109,7 @@ class MainActivity : ComponentActivity() {
         }
         composer.addView(View(this).apply { setBackgroundColor(C.LINE) }, LinearLayout.LayoutParams(-1, dp(1)))
         input = EditText(this).apply {
-            hint = "Kirjoita lause kirjasta…"
+            hint = t("Kirjoita lause kirjasta…", "Write a line from a book…")
             textSize = 17f
             setTextColor(C.INK)
             setHintTextColor(C.MUTED)
@@ -115,9 +122,9 @@ class MainActivity : ComponentActivity() {
         }
         composer.addView(input)
         val row = LinearLayout(this)
-        row.addView(button("Kuva") { chooseImage() })
+        row.addView(button(t("Kuva", "Photo")) { chooseImage() })
         row.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
-        addBtn = button("Lisää", dark = true) { addNote() }
+        addBtn = button(t("Lisää", "Add"), dark = true) { addNote() }
         row.addView(addBtn, LinearLayout.LayoutParams(0, -2, 1f))
         composer.addView(row)
         root.addView(composer)
@@ -144,8 +151,8 @@ class MainActivity : ComponentActivity() {
 
     private fun chooseImage() {
         AlertDialog.Builder(this)
-            .setTitle("Kuvasta tekstiksi")
-            .setItems(arrayOf("Ota kuva kameralla", "Valitse valmis kuva galleriasta")) { _, which ->
+            .setTitle(t("Kuvasta tekstiksi", "Photo to text"))
+            .setItems(arrayOf(t("Ota kuva kameralla", "Take a photo"), t("Valitse valmis kuva galleriasta", "Choose from gallery"))) { _, which ->
                 scan.launch(Intent(this, ScanActivity::class.java)
                     .putExtra(ScanActivity.EXTRA_MODE, if (which == 0) "camera" else "gallery"))
             }
@@ -159,17 +166,17 @@ class MainActivity : ComponentActivity() {
         store.saveNotes(notes)
         input.setText("")
         renderAll(scrollEnd = true)
-        Toast.makeText(this, "Lisätty", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, t("Lisätty", "Added"), Toast.LENGTH_SHORT).show()
     }
 
     private fun renderAll(scrollEnd: Boolean = false) {
         galleryBtn.setTextColor(if (galleryOnly) C.WHITE_ON else C.INK)
         galleryBtn.background = rounded(if (galleryOnly) C.GREEN else C.PAPER, if (galleryOnly) 0 else C.LINE, 10)
         val parts = mutableListOf<String>()
-        if (galleryOnly) parts.add("Galleria")
+        if (galleryOnly) parts.add(t("Galleria", "Gallery"))
         filt?.let { parts.add("#$it") }
         filterBar.visibility = if (parts.isEmpty()) View.GONE else View.VISIBLE
-        filterBar.text = "Näytetään: " + parts.joinToString(" + ") + "   ✕ näytä kaikki"
+        filterBar.text = t("Näytetään: ", "Showing: ") + parts.joinToString(" + ") + t("   ✕ näytä kaikki", "   ✕ show all")
         renderList()
         if (scrollEnd) scroll.post { scroll.fullScroll(View.FOCUS_DOWN); input.requestFocus() }
     }
@@ -183,9 +190,9 @@ class MainActivity : ComponentActivity() {
         if (shown.isEmpty()) {
             list.addView(TextView(this).apply {
                 text = when {
-                    galleryOnly -> "Galleria on tyhjä. Avaa muistiinpano napauttamalla ja paina vihreää Galleriaan-nappia."
-                    notes.isEmpty() -> "Ei vielä muistiinpanoja.\nKirjoita lause alas ja paina Lisää.\n\nNapauta muistiinpanoa muokataksesi sitä.\nLisää aihe halutessasi #-merkillä, esim. #buddhalaisuus."
-                    else -> "Ei osumia."
+                    galleryOnly -> t("Galleria on tyhjä. Avaa muistiinpano napauttamalla ja paina vihreää Galleriaan-nappia.", "Gallery is empty. Tap a note and press the green Gallery button.")
+                    notes.isEmpty() -> t("Ei vielä muistiinpanoja.\nKirjoita lause alas ja paina Lisää.\n\nNapauta muistiinpanoa muokataksesi sitä.\nLisää aihe halutessasi #-merkillä, esim. #buddhalaisuus.", "No notes yet.\nWrite a line below and tap Add.\n\nTap a note to edit it.\nAdd a topic with #, e.g. #buddhism.")
+                    else -> t("Ei osumia.", "No matches.")
                 }
                 setTextColor(C.MUTED); gravity = Gravity.CENTER; setPadding(0, dp(32), 0, dp(32))
             }, LinearLayout.LayoutParams(-1, -1))
@@ -231,8 +238,8 @@ class MainActivity : ComponentActivity() {
 
         val dialog = AlertDialog.Builder(this)
             .setView(ScrollView(this).apply { addView(box) })
-            .setNegativeButton("Peruuta", null)
-            .setPositiveButton("Tallenna") { _, _ ->
+            .setNegativeButton(t("Peruuta", "Cancel"), null)
+            .setPositiveButton(t("Tallenna", "Save")) { _, _ ->
                 val t = edit.text.toString().trim()
                 if (t.isNotEmpty() && t != n.text) { n.text = t; store.saveNotes(notes); renderAll() }
             }
@@ -240,18 +247,18 @@ class MainActivity : ComponentActivity() {
 
         var armed = false
         lateinit var del: TextView
-        del = button("Poista", fill = C.RED) {
-            if (!armed) { armed = true; del.text = "Varmasti?"; return@button }
+        del = button(t("Poista", "Delete"), fill = C.RED) {
+            if (!armed) { armed = true; del.text = t("Varmasti?", "Sure?"); return@button }
             notes.removeAll { it.id == n.id }; store.saveNotes(notes); renderAll(); dialog.dismiss()
-            Toast.makeText(this, "Poistettu", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, t("Poistettu", "Deleted"), Toast.LENGTH_SHORT).show()
         }
         row.addView(del, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
-        row.addView(button(if (n.fav) "Pois galleriasta" else "★ Galleriaan", fill = C.GREEN) {
+        row.addView(button(if (n.fav) t("Pois galleriasta", "Remove from gallery") else t("★ Galleriaan", "★ To gallery"), fill = C.GREEN) {
             val t = edit.text.toString().trim()
             if (t.isNotEmpty()) n.text = t
             n.fav = !n.fav; store.saveNotes(notes); renderAll(); dialog.dismiss()
-            Toast.makeText(this, if (n.fav) "Lisätty galleriaan" else "Poistettu galleriasta", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, if (n.fav) t("Lisätty galleriaan", "Added to gallery") else t("Poistettu galleriasta", "Removed from gallery"), Toast.LENGTH_SHORT).show()
         }, LinearLayout.LayoutParams(0, -2, 1f))
         dialog.show()
     }
@@ -261,17 +268,27 @@ class MainActivity : ComponentActivity() {
             .entries.sortedByDescending { it.value }
         if (counts.isEmpty()) {
             AlertDialog.Builder(this)
-                .setTitle("Tagit")
-                .setMessage("Ei vielä tageja. Kirjoita muistiinpanoon #-merkillä alkava sana, esim. #islam, niin siitä tulee tagi automaattisesti.")
+                .setTitle(t("Tagit", "Tags"))
+                .setMessage(t("Ei vielä tageja. Kirjoita muistiinpanoon #-merkillä alkava sana, esim. #islam, niin siitä tulee tagi automaattisesti.", "No tags yet. Write a word starting with # in a note, e.g. #islam, and it becomes a tag."))
                 .setPositiveButton("OK", null).show()
             return
         }
-        val labels = arrayOf("Kaikki") + counts.map { "#${it.key}  (${it.value})" }
+        val labels = arrayOf(t("Kaikki", "All")) + counts.map { "#${it.key}  (${it.value})" }
         AlertDialog.Builder(this)
-            .setTitle("Selaa tagin mukaan")
+            .setTitle(t("Selaa tagin mukaan", "Browse by tag"))
             .setItems(labels) { _, i ->
                 filt = if (i == 0) null else counts[i - 1].key
                 renderAll(scrollEnd = true)
+            }
+            .show()
+    }
+
+    private fun chooseLanguage() {
+        AlertDialog.Builder(this)
+            .setTitle("Language")
+            .setItems(arrayOf("English", "Suomi")) { _, which ->
+                val fi = which == 1
+                if (fi != L.fi) { L.set(this, fi); recreate() }
             }
             .show()
     }
