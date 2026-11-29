@@ -9,7 +9,7 @@ import android.view.Gravity
 import android.widget.TextView
 
 object C {
-    val BG = Color.parseColor("#F6F5F0")
+    val BG = Color.parseColor("#E8E3DA")
     val PAPER = Color.WHITE
     val INK = Color.parseColor("#1F2328")
     val MUTED = Color.parseColor("#6B6F76")

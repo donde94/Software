@@ -30,7 +30,7 @@ jobs:
       - run: gradle assembleRelease --no-daemon
       - run: cp app/build/outputs/apk/release/app-release.apk Notetaker.apk
       - id: ver
-        run: echo "version=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(cat RELEASE)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: apk
@@ -100,7 +100,7 @@ jobs:
             Notetaker/Notetaker.apk
             Notetaker/new/screenshot.png
           fail_on_unmatched_files: false
-          make_latest: true
+          prerelease: true
       - name: Update screenshot
         if: needs.screenshot.result == 'success'
         run: |

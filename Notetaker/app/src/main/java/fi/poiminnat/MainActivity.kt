@@ -235,13 +235,31 @@ class MainActivity : ComponentActivity() {
             TAG.findAll(n.text).forEach { m ->
                 sb.setSpan(ForegroundColorSpan(C.ACCENT), start + m.range.first, start + m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
-            list.addView(TextView(this).apply {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(C.PAPER, 0, 10)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setOnClickListener { openNote(n) }
+            }
+            val body = TextView(this).apply {
                 text = sb; textSize = 16f; setTextColor(C.INK); typeface = Typeface.SERIF
                 setLineSpacing(0f, 1.25f)
-                setPadding(dp(2), dp(12), dp(2), dp(12))
                 setOnClickListener { openNote(n) }
-            })
-            list.addView(View(this).apply { setBackgroundColor(C.LINE) }, LinearLayout.LayoutParams(-1, dp(1)))
+            }
+            card.addView(body)
+            if (n.text.length > 220) {
+                body.maxLines = 4; body.ellipsize = android.text.TextUtils.TruncateAt.END
+                card.addView(TextView(this).apply {
+                    text = t("Laajenna", "Expand"); textSize = 12f; setTextColor(C.ACCENT)
+                    setPadding(0, dp(6), dp(12), 0)
+                    setOnClickListener {
+                        val open = body.maxLines == 4
+                        body.maxLines = if (open) Int.MAX_VALUE else 4
+                        text = if (open) t("Supista", "Collapse") else t("Laajenna", "Expand")
+                    }
+                })
+            }
+            list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
     }
 

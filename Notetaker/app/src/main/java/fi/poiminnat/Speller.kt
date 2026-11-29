@@ -40,8 +40,12 @@ class Speller(private val ctx: Context) {
         }
         val fiFirst = text.any { it in "äöåÄÖÅ" }
         val locales = if (fiFirst) listOf(Locale("fi", "FI"), Locale("en", "US")) else listOf(Locale("en", "US"), Locale("fi", "FI"))
-        check(queries.toList(), locales) { res -> done(build(rows, res)) }
+        check(queries.toList(), locales) { res -> done(joinHyphens(build(rows, res))) }
     }
+
+    /** Every word ending in a hyphen is glued to the next word, hyphen removed ("tunge- taan" -> "tungetaan"). */
+    fun joinHyphens(text: String): String =
+        text.replace(Regex("(\\p{L})[-\u2010\u2011\u00AC\u00AD\u2013]\\s+(\\p{L})"), "$1$2")
 
     private fun tokens(line: String): List<String> {
         val out = mutableListOf<String>()
