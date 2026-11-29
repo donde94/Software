@@ -44,11 +44,25 @@ class MainActivity : ComponentActivity() {
     private val scan = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val t = r.data?.getStringExtra(ScanActivity.EXTRA_TEXT)
         if (r.resultCode == Activity.RESULT_OK && !t.isNullOrBlank()) {
-            val cur = input.text.toString().trim()
-            input.setText(if (cur.isEmpty()) t else "$cur\n$t")
+            val base = ScanSession.baseText ?: input.text.toString().trim().also { ScanSession.baseText = it }
+            input.setText(if (base.isEmpty()) t else "$base\n$t")
             input.setSelection(input.text.length)
             focusInput()
         }
+        updateDraftBar()
+    }
+
+    private lateinit var draftBar: LinearLayout
+
+    private fun updateDraftBar() {
+        draftBar.visibility = if (ScanSession.pages.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun cancelDraft() {
+        val base = ScanSession.baseText
+        input.setText(base ?: "")
+        ScanSession.clear()
+        updateDraftBar()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,6 +134,13 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.TOP
             addTextChangedListener(watch { addBtn.alpha = if (text.isBlank()) 0.4f else 1f })
         }
+        draftBar = LinearLayout(this)
+        draftBar.addView(button(t("↩ Takaisin kuvaan", "↩ Back to photo")) {
+            scan.launch(Intent(this, ScanActivity::class.java).putExtra(ScanActivity.EXTRA_MODE, "resume"))
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        draftBar.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+        draftBar.addView(button(t("✕ Peru", "✕ Cancel"), fill = C.RED) { cancelDraft() }, LinearLayout.LayoutParams(0, -2, 1f))
+        composer.addView(draftBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         composer.addView(input)
         val row = LinearLayout(this)
         row.addView(button(t("Kuva", "Photo")) { chooseImage() })
@@ -131,6 +152,7 @@ class MainActivity : ComponentActivity() {
 
         setContentView(root)
         addBtn.alpha = 0.4f
+        updateDraftBar()
         renderAll(scrollEnd = true)
         focusInput()
     }
@@ -153,6 +175,7 @@ class MainActivity : ComponentActivity() {
         AlertDialog.Builder(this)
             .setTitle(t("Kuvasta tekstiksi", "Photo to text"))
             .setItems(arrayOf(t("Ota kuva kameralla", "Take a photo"), t("Valitse valmis kuva galleriasta", "Choose from gallery"))) { _, which ->
+                ScanSession.clear()
                 scan.launch(Intent(this, ScanActivity::class.java)
                     .putExtra(ScanActivity.EXTRA_MODE, if (which == 0) "camera" else "gallery"))
             }
@@ -165,6 +188,8 @@ class MainActivity : ComponentActivity() {
         notes.add(Note(System.currentTimeMillis(), t, System.currentTimeMillis()))
         store.saveNotes(notes)
         input.setText("")
+        ScanSession.clear()
+        updateDraftBar()
         renderAll(scrollEnd = true)
         Toast.makeText(this, t("Lisätty", "Added"), Toast.LENGTH_SHORT).show()
     }

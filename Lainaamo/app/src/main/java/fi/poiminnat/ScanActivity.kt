@@ -104,14 +104,24 @@ class Page(var image: Bitmap) {
     }
 }
 
+/** Pages stay here until the note is added or cancelled, so you can go back to the photo. */
+object ScanSession {
+    val pages = mutableListOf<Page>()
+    var cur = 0
+    var baseText: String? = null
+    fun clear() { pages.clear(); cur = 0; baseText = null }
+}
+
 class ScanActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TEXT = "text"; const val EXTRA_MODE = "mode"
         val HYPHENS = setOf('-', '\u2010', '\u2011', '\u00AC', '\u00AD', '\u2013')
     }
 
-    private val pages = mutableListOf<Page>()
-    private var cur = 0
+    private val pages get() = ScanSession.pages
+    private var cur: Int
+        get() = ScanSession.cur
+        set(v) { ScanSession.cur = v }
 
     private lateinit var marker: MarkerView
     private lateinit var status: TextView
@@ -142,6 +152,8 @@ class ScanActivity : ComponentActivity() {
         })
 
         val addRow = LinearLayout(this)
+        addRow.addView(button("✕") { setResult(Activity.RESULT_CANCELED); finish() })
+        addRow.addView(gap())
         addRow.addView(button(t("+ Kamera", "+ Camera")) { openCamera() }, weight())
         addRow.addView(gap())
         addRow.addView(button(t("+ Galleria", "+ Gallery")) { pickImages.launch("image/*") }, weight())
@@ -190,7 +202,7 @@ class ScanActivity : ComponentActivity() {
         root.addView(readBtn, LinearLayout.LayoutParams(-1, -2))
         setContentView(root)
         show()
-        if (savedInstanceState == null) {
+        if (savedInstanceState == null && intent.getStringExtra(EXTRA_MODE) != "resume") {
             if (intent.getStringExtra(EXTRA_MODE) == "gallery") pickImages.launch("image/*") else openCamera()
         }
     }
