@@ -331,35 +331,50 @@ class ScanActivity : ComponentActivity() {
         return lines
     }
 
-    /** True when a short horizontal dash sits just right of the word box. */
+    /**
+     * True when the word ends in a hyphen in the photo. The recognizer often leaves a line-end hyphen
+     * out of the text even when it is inside the word box, so look at the pixels: a hyphen is the
+     * rightmost few columns of ink, thin and in the middle of the lowercase letters.
+     */
     private fun hyphenAfter(img: Bitmap, box: Rect): Boolean {
-        val h = box.height(); if (h < 6) return false
+        val h = box.height(); if (h < 8) return false
         fun lum(c: Int) = (Color.red(c) * 3 + Color.green(c) * 6 + Color.blue(c)) / 10
+        val bx0 = box.left.coerceAtLeast(0); val bx1 = box.right.coerceAtMost(img.width)
+        val top = (box.top - h / 4).coerceAtLeast(0); val bot = (box.bottom + h / 4).coerceAtMost(img.height)
+        if (bx1 - bx0 < 4 || bot - top < 8) return false
         // Ink and paper brightness from the word itself.
         val samples = mutableListOf<Int>()
-        val sx = maxOf(1, box.width() / 40); val sy = maxOf(1, h / 20)
-        var y = box.top.coerceAtLeast(0)
-        while (y < box.bottom.coerceAtMost(img.height)) {
-            var x = box.left.coerceAtLeast(0)
-            while (x < box.right.coerceAtMost(img.width)) { samples.add(lum(img.getPixel(x, y))); x += sx }
-            y += sy
-        }
+        val stepX = maxOf(1, (bx1 - bx0) / 40); val stepY = maxOf(1, h / 20)
+        for (y in box.top.coerceAtLeast(0) until box.bottom.coerceAtMost(img.height) step stepY)
+            for (x in bx0 until bx1 step stepX) samples.add(lum(img.getPixel(x, y)))
         if (samples.size < 20) return false
         samples.sort()
         val ink = samples[samples.size / 10]; val paper = samples[samples.size * 9 / 10]
-        if (paper - ink < 40) return false
+        if (paper - ink < 30) return false
         val thr = (ink + paper) / 2
-        val x0 = (box.right + 1).coerceAtMost(img.width); val x1 = (box.right + h).coerceAtMost(img.width)
-        val y0 = (box.top + h / 5).coerceAtLeast(0); val y1 = (box.bottom - h / 8).coerceAtMost(img.height)
-        if (x1 - x0 < 3 || y1 <= y0) return false
-        var l = Int.MAX_VALUE; var r = -1; var t = Int.MAX_VALUE; var bm = -1; var n = 0
-        for (yy in y0 until y1) for (xx in x0 until x1) if (lum(img.getPixel(xx, yy)) < thr) {
-            n++; if (xx < l) l = xx; if (xx > r) r = xx; if (yy < t) t = yy; if (yy > bm) bm = yy
+        val x0 = (box.left + box.width() / 2).coerceAtLeast(0)
+        val x1 = (box.right + h * 4 / 5).coerceAtMost(img.width)
+        val w = x1 - x0; val rows = bot - top
+        val dark = Array(w) { BooleanArray(rows) }
+        val prof = IntArray(rows)
+        for (x in 0 until w) for (y in 0 until rows) {
+            if (lum(img.getPixel(x0 + x, top + y)) < thr) { dark[x][y] = true; prof[y]++ }
         }
-        if (n == 0) return false
-        val w = r - l + 1; val hh = bm - t + 1
-        // Wide and flat, sitting around the middle of the line, and nothing tall next to it.
-        return w >= h / 6 && hh <= h / 3 && w >= hh * 2 && n >= w
+        // Lowercase letter band (x-height) from the row profile.
+        val m = prof.maxOrNull() ?: return false
+        if (m == 0) return false
+        val xt = prof.indexOfFirst { it >= m * 0.4 }; val xb = prof.indexOfLast { it >= m * 0.4 }
+        val xh = xb - xt + 1; if (xh < 4) return false
+        var x = w - 1
+        while (x >= 0 && dark[x].none { it }) x--
+        var n = 0
+        while (x >= 0) {
+            val lo = dark[x].indexOfFirst { it }; if (lo < 0) break
+            val hi = dark[x].indexOfLast { it }
+            val cen = ((lo + hi) / 2f - xt) / xh
+            if (hi - lo + 1 <= xh * 0.45f && cen in 0.2f..0.85f) { n++; x-- } else break
+        }
+        return n >= xh * 0.45f
     }
 
     private fun recognizeAll() {
