@@ -39,6 +39,7 @@ class Page(var image: Bitmap) {
     private val undoStack = ArrayDeque<Any>()
     private val redoStack = ArrayDeque<Any>()
     private object Rot
+    private class Img(val image: Bitmap, val ink: Bitmap)
     val canUndo get() = undoStack.isNotEmpty()
     val canRedo get() = redoStack.isNotEmpty()
 
@@ -55,12 +56,35 @@ class Page(var image: Bitmap) {
 
     fun undo() {
         val x = undoStack.removeLastOrNull() ?: return
-        if (x === Rot) { turn(270f); push(redoStack, Rot) } else { push(redoStack, snap()); restore(x as Bitmap) }
+        when {
+            x === Rot -> { turn(270f); push(redoStack, Rot) }
+            x is Img -> { push(redoStack, Img(image, ink)); image = x.image; ink = x.ink; hasInk = inkBounds() != null }
+            else -> { push(redoStack, snap()); restore(x as Bitmap) }
+        }
     }
 
     fun redo() {
         val x = redoStack.removeLastOrNull() ?: return
-        if (x === Rot) { turn(90f); push(undoStack, Rot) } else { push(undoStack, snap()); restore(x as Bitmap) }
+        when {
+            x === Rot -> { turn(90f); push(undoStack, Rot) }
+            x is Img -> { push(undoStack, Img(image, ink)); image = x.image; ink = x.ink; hasInk = inkBounds() != null }
+            else -> { push(undoStack, snap()); restore(x as Bitmap) }
+        }
+    }
+
+    /** Straightens the four-cornered area (top-left, top-right, bottom-right, bottom-left) into a flat page. */
+    fun warp(q: FloatArray) {
+        fun len(a: Int, b: Int) = Math.hypot((q[a] - q[b]).toDouble(), (q[a + 1] - q[b + 1]).toDouble()).toFloat()
+        val w = maxOf(len(0, 2), len(6, 4)).toInt().coerceIn(50, 4000)
+        val h = maxOf(len(0, 6), len(2, 4)).toInt().coerceIn(50, 4000)
+        val m = Matrix()
+        if (!m.setPolyToPoly(q, 0, floatArrayOf(0f, 0f, w.toFloat(), 0f, w.toFloat(), h.toFloat(), 0f, h.toFloat()), 0, 4)) return
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(out).drawBitmap(image, m, Paint().apply { isFilterBitmap = true; isAntiAlias = true })
+        val outInk = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(outInk).drawBitmap(ink, m, Paint())
+        push(undoStack, Img(image, ink)); redoStack.clear()
+        image = out; ink = outInk; hasInk = inkBounds() != null
     }
 
     fun rotate90() { push(undoStack, Rot); redoStack.clear(); turn(90f) }
@@ -147,7 +171,7 @@ class ScanActivity : ComponentActivity() {
             setPadding(dp(16), dp(12), dp(16), dp(16))
         }
         root.addView(TextView(this).apply {
-            text = t("Lisää yksi tai useampi sivu. Zoomaa nipistämällä ja siirrä kuvaa sormella. Paina ✏️-nappia ja vedä keltaisella tussilla haluamasi kohdan yli, tai valitse ▭ Alue ja säädä laatikko kulmista. Jos sivulla ei ole tussia, koko sivu luetaan. Sivujen tekstit yhdistetään yhdeksi muistiinpanoksi.", "Add one or more pages. Pinch to zoom, drag to move. Tap ✏️ and highlight what you want in yellow, or use ▭ Area and drag its corners. Pages without highlight are read whole. All pages become one note.")
+            text = t("Lisää yksi tai useampi sivu. Zoomaa nipistämällä ja siirrä kuvaa sormella. Vino kuva? ◇ Suorista: vedä kulmat sivun kulmiin ja paina ✓. Paina ✏️-nappia ja vedä keltaisella tussilla haluamasi kohdan yli, tai valitse ▭ Alue ja säädä laatikko kulmista. Jos sivulla ei ole tussia, koko sivu luetaan. Sivujen tekstit yhdistetään yhdeksi muistiinpanoksi.", "Add one or more pages. Pinch to zoom, drag to move. Tilted photo? ◇ Straighten: drag the corners to the page corners and tap ✓. Tap ✏️ and highlight what you want in yellow, or use ▭ Area and drag its corners. Pages without highlight are read whole. All pages become one note.")
             textSize = 13f; setTextColor(C.MUTED)
         })
 
@@ -160,6 +184,7 @@ class ScanActivity : ComponentActivity() {
         root.addView(addRow, top(10))
 
         marker = MarkerView(this) { updateUi() }
+        marker.onWarp = { updateUi() }
         val stage = FrameLayout(this)
         stage.addView(marker, FrameLayout.LayoutParams(-1, -1))
         penBtn = TextView(this).apply {
@@ -178,9 +203,12 @@ class ScanActivity : ComponentActivity() {
         pageLabel = TextView(this).apply { textSize = 14f; setTextColor(C.INK); gravity = Gravity.CENTER }
         nav.addView(pageLabel, weight())
         nav.addView(button("▶") { if (cur < pages.size - 1) { cur++; show() } })
-        nav.addView(gap())
-        nav.addView(button(t("▭ Alue", "▭ Area")) { marker.startRect() })
         pageTools.addView(nav, top(8))
+        val shape = LinearLayout(this)
+        shape.addView(button(t("▭ Alue", "▭ Area")) { marker.startRect() }, weight())
+        shape.addView(gap())
+        shape.addView(button(t("◇ Suorista", "◇ Straighten")) { marker.startQuad() }, weight())
+        pageTools.addView(shape, top(8))
         val tools = LinearLayout(this)
         tools.addView(button("↶") { pages.getOrNull(cur)?.let { it.undo(); show() } })
         tools.addView(gap())
@@ -300,13 +328,15 @@ class ScanActivity : ComponentActivity() {
         val snapshot = pages.toList()
         fun step(i: Int) {
             if (i >= snapshot.size) {
-                readBtn.isEnabled = true
-                val text = joinLines(all)
-                if (text.isBlank()) {
-                    status.text = t("Tekstiä ei löytynyt. Vedä tussi tarkemmin sanojen päälle tai käännä kuva oikein päin.", "No text found. Highlight the words more precisely or rotate the photo upright.")
-                } else {
-                    setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_TEXT, text))
-                    finish()
+                status.text = t("Korjataan oikeinkirjoitusta…", "Fixing spelling…")
+                Speller(this).fix(all) { text ->
+                    readBtn.isEnabled = true
+                    if (text.isBlank()) {
+                        status.text = t("Tekstiä ei löytynyt. Vedä tussi tarkemmin sanojen päälle tai käännä kuva oikein päin.", "No text found. Highlight the words more precisely or rotate the photo upright.")
+                    } else {
+                        setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_TEXT, text))
+                        finish()
+                    }
                 }
                 return
             }
@@ -349,7 +379,22 @@ class ScanActivity : ComponentActivity() {
 
 class MarkerView(ctx: Context, private val onInk: () -> Unit) : View(ctx) {
     var page: Page? = null
-        set(v) { field = v; zoom = 1f; panX = 0f; panY = 0f; rect = null; invalidate() }
+        set(v) { field = v; zoom = 1f; panX = 0f; panY = 0f; rect = null; quad = null; invalidate() }
+
+    /** Four corners in image coordinates while the straighten tool is active. */
+    private var quad: FloatArray? = null
+    private var quadDrag = -1
+    var onWarp: () -> Unit = {}
+
+    fun startQuad() {
+        val p = page ?: return
+        rect = null
+        val w = p.image.width.toFloat(); val h = p.image.height.toFloat()
+        val mx = w * 0.12f; val my = h * 0.12f
+        quad = floatArrayOf(mx, my, w - mx, my, w - mx, h - my, mx, h - my)
+        zoom = 1f; panX = 0f; panY = 0f
+        invalidate()
+    }
 
     /** When true one finger draws with the marker; otherwise one finger moves the image. */
     var pen = false
@@ -404,6 +449,7 @@ class MarkerView(ctx: Context, private val onInk: () -> Unit) : View(ctx) {
 
     fun startRect() {
         val p = page ?: return
+        quad = null
         layoutImage(p.image)
         val cx = (width / 2f - dst.left) / scale; val cy = (height / 2f - dst.top) / scale
         val hw = width / 3f / scale; val hh = height / 8f / scale
@@ -431,6 +477,25 @@ class MarkerView(ctx: Context, private val onInk: () -> Unit) : View(ctx) {
         c.drawBitmap(p.image, null, dst, imgPaint)
         c.drawBitmap(p.ink, null, dst, overlay)
 
+        quad?.let { q ->
+            val path = android.graphics.Path().apply {
+                moveTo(sx(q[0]), sy(q[1])); lineTo(sx(q[2]), sy(q[3])); lineTo(sx(q[4]), sy(q[5])); lineTo(sx(q[6]), sy(q[7])); close()
+            }
+            c.drawPath(path, boxFill); c.drawPath(path, boxEdge)
+            for (k in 0 until 4) {
+                c.drawCircle(sx(q[k * 2]), sy(q[k * 2 + 1]), 11 * d, handle)
+                c.drawCircle(sx(q[k * 2]), sy(q[k * 2 + 1]), 11 * d, boxEdge)
+            }
+            val bs = 44 * d
+            val cx = width / 2f; val by = height - bs - 12 * d
+            okBtn.set(cx + 6 * d, by, cx + 6 * d + bs, by + bs)
+            noBtn.set(cx - 6 * d - bs, by, cx - 6 * d, by + bs)
+            c.drawOval(okBtn, okPaint); c.drawOval(noBtn, noPaint)
+            val ty = (iconPaint.descent() + iconPaint.ascent()) / 2
+            c.drawText("✓", okBtn.centerX(), okBtn.centerY() - ty, iconPaint)
+            c.drawText("✕", noBtn.centerX(), noBtn.centerY() - ty, iconPaint)
+            return
+        }
         val r = rect ?: return
         val sr = RectF(sx(r.left), sy(r.top), sx(r.right), sy(r.bottom))
         c.drawRect(sr, boxFill)
@@ -467,6 +532,29 @@ class MarkerView(ctx: Context, private val onInk: () -> Unit) : View(ctx) {
         layoutImage(p.image)
         val ix = (e.x - dst.left) / scale
         val iy = (e.y - dst.top) / scale
+
+        val q = quad
+        if (q != null) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (okBtn.contains(e.x, e.y)) { p.warp(q); quad = null; zoom = 1f; panX = 0f; panY = 0f; onWarp(); invalidate(); return true }
+                    if (noBtn.contains(e.x, e.y)) { quad = null; invalidate(); return true }
+                    quadDrag = (0 until 4).minByOrNull { k ->
+                        Math.hypot((e.x - sx(q[k * 2])).toDouble(), (e.y - sy(q[k * 2 + 1])).toDouble())
+                    }?.takeIf { k -> Math.hypot((e.x - sx(q[k * 2])).toDouble(), (e.y - sy(q[k * 2 + 1])).toDouble()) < 40 * d } ?: -1
+                    lastX = e.x; lastY = e.y
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (quadDrag >= 0) {
+                        q[quadDrag * 2] = ix.coerceIn(0f, p.image.width.toFloat())
+                        q[quadDrag * 2 + 1] = iy.coerceIn(0f, p.image.height.toFloat())
+                    } else { panX += e.x - lastX; panY += e.y - lastY; lastX = e.x; lastY = e.y }
+                    invalidate()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> quadDrag = -1
+            }
+            return true
+        }
 
         val r = rect
         if (r != null) {
