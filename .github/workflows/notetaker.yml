@@ -94,13 +94,13 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: notetaker-v${{ needs.build.outputs.version }}
-          name: Notetaker v${{ needs.build.outputs.version }} (beta)
+          name: Notetaker v${{ needs.build.outputs.version }}
           body_path: Notetaker/notes.md
           files: |
             Notetaker/Notetaker.apk
             Notetaker/new/screenshot.png
           fail_on_unmatched_files: false
-          prerelease: true
+          make_latest: true
       - name: Update screenshot
         if: needs.screenshot.result == 'success'
         run: |
